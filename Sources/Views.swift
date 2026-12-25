@@ -8,7 +8,168 @@ final class KeyablePanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
 
-/// Month grid: weekday header + 6 rows of days. Today = red circle, selected = accent tint.
+/// Mostly solid backing over the popup's blur, so whatever is behind the window can't muddy the colours.
+final class BackdropView: NSView {
+    private static let color = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.12, green: 0.13, blue: 0.14, alpha: 0.80)
+            : NSColor(srgbRed: 0.98, green: 0.98, blue: 0.99, alpha: 0.88)
+    }
+    /// Draws an upward triangle (the beak) instead of filling the whole view.
+    private let isBeak: Bool
+
+    init(frame: NSRect, isBeak: Bool) {
+        self.isBeak = isBeak
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        Self.color.setFill()
+        guard isBeak else { bounds.fill(); return }
+        let p = NSBezierPath()
+        p.move(to: .zero)
+        p.line(to: NSPoint(x: bounds.maxX, y: 0))
+        p.line(to: NSPoint(x: bounds.midX, y: bounds.maxY))
+        p.close()
+        p.fill()
+    }
+}
+
+/// Header clock. The seconds roll like an odometer and shift from cyan to pink over the minute,
+/// while a thin line underneath fills up and sweeps back to empty when the minute turns.
+final class NeonClockView: NSView {
+    private(set) var text = ""
+    private var head = "", tail = ""                       // the time before and after the seconds
+    private var digits: [Character] = [], oldDigits: [Character] = []
+    private var second: CGFloat = 0, oldSecond: CGFloat = 0
+    private var progress: CGFloat = 1
+    private var animTimer: Timer?
+    private let animDuration: TimeInterval = 0.35
+
+    private let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+    private let secondsFont = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .heavy)
+    private lazy var baseline = ceil(font.ascender)
+    private lazy var digitW = ceil(("0" as NSString).size(withAttributes: [.font: secondsFont]).width)
+
+    /// Same hues as the app icon; deeper in light mode so the digits stay readable.
+    private static let darkNeon = NSGradient(colors: [
+        NSColor(srgbRed: 0.10, green: 0.95, blue: 0.85, alpha: 1), NSColor(srgbRed: 0.35, green: 0.65, blue: 1.00, alpha: 1),
+        NSColor(srgbRed: 0.72, green: 0.52, blue: 1.00, alpha: 1), NSColor(srgbRed: 1.00, green: 0.42, blue: 0.72, alpha: 1)])!
+    private static let lightNeon = NSGradient(colors: [
+        NSColor(srgbRed: 0.00, green: 0.50, blue: 0.52, alpha: 1), NSColor(srgbRed: 0.05, green: 0.38, blue: 0.90, alpha: 1),
+        NSColor(srgbRed: 0.48, green: 0.22, blue: 0.90, alpha: 1), NSColor(srgbRed: 0.83, green: 0.10, blue: 0.48, alpha: 1)])!
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "Current time"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("Current time")
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var firstBaselineOffsetFromTop: CGFloat { baseline }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil(width(head) + digitW * CGFloat(digits.count) + width(tail)), height: baseline + 9)
+    }
+    private func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: font]).width }
+
+    func show(_ date: Date, animated: Bool) {
+        // Split the locale's own format around the seconds, so 12/24-hour and other styles all work.
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("jmmss")
+        let pattern = f.dateFormat ?? "HH:mm:ss"
+        func string(_ p: Substring) -> String {
+            guard !p.isEmpty else { return "" }
+            f.dateFormat = String(p)
+            return f.string(from: date)
+        }
+        let r = pattern.range(of: "ss") ?? pattern.range(of: "s") ?? pattern.endIndex..<pattern.endIndex
+        oldDigits = digits
+        oldSecond = second
+        head = string(pattern[..<r.lowerBound])
+        digits = Array(string(pattern[r]))
+        tail = string(pattern[r.upperBound...])
+        text = head + String(digits) + tail
+        second = CGFloat(Calendar.current.component(.second, from: date))
+        setAccessibilityValue(text)
+        invalidateIntrinsicContentSize()
+
+        stopAnimating()
+        guard animated, oldDigits.count == digits.count,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        progress = 0
+        let start = Date()
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.progress = min(1, CGFloat(Date().timeIntervalSince(start) / self.animDuration))
+            if self.progress >= 1 { timer.invalidate() }
+            self.needsDisplay = true
+        }
+        RunLoop.main.add(t, forMode: .common)
+        animTimer = t
+    }
+
+    func stopAnimating() {
+        animTimer?.invalidate()
+        animTimer = nil
+        progress = 1
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let neon = dark ? Self.darkNeon : Self.lightNeon
+        let e = 1 - pow(1 - progress, 3)                        // ease-out cubic
+        let color = neon.interpolatedColor(atLocation: second / 59)
+        let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        let top = baseline - font.ascender
+
+        var x: CGFloat = 0
+        (head as NSString).draw(at: NSPoint(x: x, y: top), withAttributes: plain)
+        x += width(head)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: 0, y: 0, width: bounds.width, height: baseline + 3).clip()
+        let roll: CGFloat = 13
+        for (i, d) in digits.enumerated() {
+            func draw(_ ch: Character, dy: CGFloat, alpha: CGFloat) {
+                guard alpha > 0.01 else { return }
+                let attrs: [NSAttributedString.Key: Any] = [.font: secondsFont, .foregroundColor: color.withAlphaComponent(alpha)]
+                let w = (String(ch) as NSString).size(withAttributes: attrs).width
+                (String(ch) as NSString).draw(at: NSPoint(x: x + (digitW - w) / 2, y: top + dy), withAttributes: attrs)
+            }
+            if progress < 1, i < oldDigits.count, oldDigits[i] != d {
+                draw(oldDigits[i], dy: -roll * e, alpha: 1 - e)
+                draw(d, dy: roll * (1 - e), alpha: e)
+            } else {
+                draw(d, dy: 0, alpha: 1)
+            }
+            x += digitW
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        (tail as NSString).draw(at: NSPoint(x: x, y: top), withAttributes: plain)
+
+        // Minute line: the gradient spans the full width and is revealed as the seconds pass.
+        let track = NSRect(x: 0, y: baseline + 6, width: bounds.width, height: 2.5)
+        NSColor.labelColor.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 1.25, yRadius: 1.25).fill()
+        let filled = track.width * (oldSecond + (second - oldSecond) * (progress < 1 ? e : 1)) / 59
+        if filled > 0.5 {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: NSRect(x: 0, y: track.minY, width: max(filled, 2.5), height: track.height),
+                         xRadius: 1.25, yRadius: 1.25).addClip()
+            neon.draw(in: track, angle: 0)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+}
+
+/// Month grid: a left gutter of week numbers, weekday header + 6 rows of days. Today = red circle, selected = accent tint.
 /// Scrolling changes month (down = future, up = past) with a short slide-and-fade.
 final class DaysGridView: NSView {
     private(set) var month = Date()
@@ -20,6 +181,13 @@ final class DaysGridView: NSView {
 
     private let headerH: CGFloat = 22
     private let rowH: CGFloat = 30
+    private let gutterW: CGFloat = 32          // left column showing the week number
+    /// Blue-green for the week numbers: bright on dark backgrounds, deeper on light ones.
+    static let weekColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.25, green: 0.90, blue: 0.82, alpha: 1)
+            : NSColor(srgbRed: 0.00, green: 0.50, blue: 0.52, alpha: 1)
+    }
 
     // Transition state
     private var oldMonth: Date?
@@ -76,15 +244,30 @@ final class DaysGridView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let c = cal
-        let cw = bounds.width / 7
+        let cw = (bounds.width - gutterW) / 7
         let symbols = c.veryShortStandaloneWeekdaySymbols
         let headAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.secondaryLabelColor,
+            .font: NSFont.systemFont(ofSize: 12, weight: .heavy),
+            .foregroundColor: NSColor.labelColor,
         ]
+        // Soft side lines and tint that set the week numbers apart from the dates; open at the top and bottom.
+        let column = NSRect(x: 0.5, y: 0, width: gutterW - 3, height: bounds.height)
+        let tint = Self.weekColor.withAlphaComponent(0.08), clear = Self.weekColor.withAlphaComponent(0)
+        NSGradient(colorsAndLocations: (clear, 0), (tint, 0.2), (tint, 0.8), (clear, 1))?.draw(in: column, angle: 90)
+        let sides = NSBezierPath()
+        for x in [column.minX, column.maxX] {
+            sides.move(to: NSPoint(x: x, y: column.minY))
+            sides.line(to: NSPoint(x: x, y: column.maxY))
+        }
+        Self.weekColor.withAlphaComponent(0.35).setStroke()
+        sides.stroke()
+        drawCentered("WK", in: NSRect(x: 0, y: 0, width: gutterW - 2, height: headerH), attrs: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .heavy),
+            .foregroundColor: Self.weekColor,
+        ])
         for i in 0..<7 {
             let sym = symbols[(c.firstWeekday - 1 + i) % 7]
-            drawCentered(sym, in: NSRect(x: CGFloat(i) * cw, y: 0, width: cw, height: headerH), attrs: headAttrs)
+            drawCentered(sym, in: NSRect(x: gutterW + CGFloat(i) * cw, y: 0, width: cw, height: headerH), attrs: headAttrs)
         }
 
         let days = NSRect(x: 0, y: headerH, width: bounds.width, height: bounds.height - headerH)
@@ -105,18 +288,36 @@ final class DaysGridView: NSView {
         guard alpha > 0.01 else { return }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.cgContext.setAlpha(alpha)
-        let cw = bounds.width / 7
+        let cw = (bounds.width - gutterW) / 7
         let start = gridStart(for: m, c)
         let thisMonth = c.component(.month, from: m)
+        // Week number for each of the 6 rows, down the left gutter.
+        let wkAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: Self.weekColor,
+        ]
+        for row in 0..<6 {
+            let rowStart = c.date(byAdding: .day, value: row * 7, to: start)!
+            let y = headerH + CGFloat(row) * rowH + dy
+            var attrs = wkAttrs
+            if (0..<7).contains(where: { c.isDateInToday(c.date(byAdding: .day, value: $0, to: rowStart)!) }) {
+                // Current week: a soft band across the row and a bolder number.
+                Self.weekColor.withAlphaComponent(0.07).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 0, y: y, width: bounds.width, height: rowH), xRadius: 8, yRadius: 8).fill()
+                attrs[.font] = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .heavy)
+            }
+            let wk = TimeMath.isoWeek(ofRowStarting: rowStart)
+            drawCentered(String(wk), in: NSRect(x: 0, y: y, width: gutterW - 2, height: rowH), attrs: attrs)
+        }
         for i in 0..<42 {
             let d = c.date(byAdding: .day, value: i, to: start)!
-            let r = NSRect(x: CGFloat(i % 7) * cw, y: headerH + CGFloat(i / 7) * rowH + dy, width: cw, height: rowH)
+            let r = NSRect(x: gutterW + CGFloat(i % 7) * cw, y: headerH + CGFloat(i / 7) * rowH + dy, width: cw, height: rowH)
             let circle = NSRect(x: r.midX - 13, y: r.midY - 13, width: 26, height: 26)
             let isToday = c.isDateInToday(d)
             let isSel = selected.map { c.isDate($0, inSameDayAs: d) } ?? false
             let inMonth = c.component(.month, from: d) == thisMonth
 
-            var color: NSColor = inMonth ? .labelColor : .tertiaryLabelColor
+            var color: NSColor = inMonth ? .labelColor : .labelColor.withAlphaComponent(0.4)
             if i == hoverIndex && m == month && !isToday && !isSel {
                 NSColor.labelColor.withAlphaComponent(0.1).setFill()
                 NSBezierPath(ovalIn: circle).fill()
@@ -149,21 +350,15 @@ final class DaysGridView: NSView {
         (s as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
     }
 
-    /// Index (0..<42) of the clickable day at a point, or nil. Only the circle around each number counts,
-    /// and rows made up entirely of another month aren't clickable.
+    /// Index (0..<42) of the clickable day at a point, or nil. Only the circle around each number counts.
+    /// Days of the previous and next month are clickable too; choosing one moves to its month.
     private func dayIndex(at p: NSPoint) -> Int? {
-        let cw = bounds.width / 7
-        guard p.y >= headerH, p.y < headerH + rowH * 6, p.x >= 0, p.x < bounds.width else { return nil }
-        let col = Int(p.x / cw), row = Int((p.y - headerH) / rowH)
-        let center = NSPoint(x: (CGFloat(col) + 0.5) * cw, y: headerH + (CGFloat(row) + 0.5) * rowH)
+        let cw = (bounds.width - gutterW) / 7
+        guard p.y >= headerH, p.y < headerH + rowH * 6, p.x >= gutterW, p.x < bounds.width else { return nil }
+        let col = Int((p.x - gutterW) / cw), row = Int((p.y - headerH) / rowH)
+        let center = NSPoint(x: gutterW + (CGFloat(col) + 0.5) * cw, y: headerH + (CGFloat(row) + 0.5) * rowH)
         guard hypot(p.x - center.x, p.y - center.y) <= 15 else { return nil }
-        let c = cal
-        let start = gridStart(for: month, c)
-        let m = c.component(.month, from: month)
-        let rowHasMonth = (0..<7).contains { i in
-            c.component(.month, from: c.date(byAdding: .day, value: row * 7 + i, to: start)!) == m
-        }
-        return rowHasMonth ? row * 7 + col : nil
+        return row * 7 + col
     }
 
     private var hoverIndex: Int? { didSet { if hoverIndex != oldValue { needsDisplay = true } } }
@@ -403,6 +598,14 @@ final class DragHandleView: NSImageView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
 
+/// Selects everything on the first click, so typing replaces the value. Clicking again places the cursor as usual.
+final class SelectAllTextField: NSTextField {
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)      // returns on mouse-up; later clicks go straight to the field editor
+        currentEditor()?.selectAll(nil)
+    }
+}
+
 /// One country row: flag/name (click to change), zone picker or city, editable time + date.
 final class ZoneRowView: NSView, NSTextFieldDelegate {
     let place: Place
@@ -420,14 +623,22 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
     var canMoveUp = true
     var canMoveDown = true
 
-    let timeField = NSTextField()
+    let timeField = SelectAllTextField()
     let nameButton = NSButton(title: "", target: nil, action: nil)
     let removeButton = NSButton()
     private(set) var popup: NSPopUpButton?
     private let cityLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let dateLabel = NSTextField(labelWithString: "")
+    private let phaseIcon = NSImageView()
+    private var phase: DayPhase? { didSet { if phase != oldValue { showPhase() } } }
     private var lastShown = ""
+
+    /// Your own time: white in dark mode, deep blue in light. (To go back to plain blue, use `.controlAccentColor`.)
+    private static let ownTimeColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .white : NSColor(srgbRed: 0.00, green: 0.33, blue: 0.80, alpha: 1)
+    }
 
     var timeZone: TimeZone { TimeZone(identifier: place.zone) ?? .current }
 
@@ -468,9 +679,9 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
         if isLocal {
             let badge = NSTextField(labelWithString: " YOUR TIME ")
             badge.font = .systemFont(ofSize: 8.5, weight: .bold)
-            badge.textColor = .controlAccentColor
+            badge.textColor = .white
             badge.drawsBackground = true
-            badge.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18)
+            badge.backgroundColor = NSColor.controlAccentColor
             badge.wantsLayer = true
             badge.layer?.cornerRadius = 3
             badge.layer?.masksToBounds = true
@@ -515,7 +726,7 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
         }
         leftViews.append(detailLabel)
 
-        timeField.font = .monospacedDigitSystemFont(ofSize: 19, weight: .medium)
+        timeField.font = .monospacedDigitSystemFont(ofSize: 19, weight: isLocal ? .bold : .medium)
         timeField.alignment = .right
         timeField.isBezeled = true
         timeField.bezelStyle = .roundedBezel
@@ -534,7 +745,12 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
         left.setContentHuggingPriority(.defaultLow, for: .horizontal)
         left.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let right = NSStackView(views: [timeField, dateLabel])
+        phaseIcon.setContentHuggingPriority(.required, for: .horizontal)
+        let dateRow = NSStackView(views: [phaseIcon, dateLabel])
+        dateRow.spacing = 4
+        dateRow.setHuggingPriority(.required, for: .horizontal)   // keeps the date flush right
+        dateLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let right = NSStackView(views: [timeField, dateRow])
         right.orientation = .vertical
         right.alignment = .trailing
         right.spacing = 2
@@ -564,15 +780,39 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
             row.topAnchor.constraint(equalTo: topAnchor, constant: 5),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
         ])
-        if isLocal { timeField.textColor = .controlAccentColor }
+        if isLocal { timeField.textColor = Self.ownTimeColor }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Tinted, outlined card behind the row for your own time zone.
+    /// Icon and colour for the time of day in this zone.
+    private var phaseStyle: (symbol: String, color: NSColor)? {
+        switch phase {
+        case .morning: return ("sunrise.fill", .systemOrange)
+        case .day: return ("sun.max.fill", .systemYellow)
+        case .evening: return ("sunset.fill", .systemOrange)
+        case .night: return ("moon.stars.fill", .systemIndigo)
+        case nil: return nil
+        }
+    }
+
+    private func showPhase() {
+        guard let phase, let style = phaseStyle else { return }
+        phaseIcon.image = NSImage(systemSymbolName: style.symbol, accessibilityDescription: phase.rawValue)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        phaseIcon.contentTintColor = style.color
+        phaseIcon.toolTip = phase.rawValue
+        needsDisplay = true
+    }
+
+    /// Card behind the row: outlined blue for your own time zone, otherwise a soft time-of-day tint.
     override func draw(_ dirtyRect: NSRect) {
-        guard isLocal else { return }
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        guard isLocal else {
+            (phase == .night ? NSColor.systemIndigo.withAlphaComponent(0.20) : NSColor.systemOrange.withAlphaComponent(0.10)).setFill()
+            if phase != nil { path.fill() }
+            return
+        }
         NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
         path.fill()
         NSColor.controlAccentColor.withAlphaComponent(0.45).setStroke()
@@ -618,8 +858,9 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
         if timeField.currentEditor() == nil {
             lastShown = TimeMath.timeString(instant, in: tz)
             timeField.stringValue = lastShown
-            timeField.textColor = isLocal ? .controlAccentColor : .labelColor
+            timeField.textColor = isLocal ? Self.ownTimeColor : .labelColor
         }
+        phase = TimeMath.dayPhase(instant, in: tz)
         detailLabel.stringValue = TimeMath.zoneSummary(tz, at: instant)
 
         var dateText = TimeMath.dateString(instant, in: tz)
@@ -644,7 +885,7 @@ final class ZoneRowView: NSView, NSTextFieldDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self else { return }
                 self.timeField.stringValue = self.lastShown
-                self.timeField.textColor = self.isLocal ? .controlAccentColor : .labelColor
+                self.timeField.textColor = self.isLocal ? Self.ownTimeColor : .labelColor
             }
         }
     }

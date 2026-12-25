@@ -10,20 +10,30 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let rowsStack = NSStackView()
     private let picker = CountryPickerView()
     private let addButton = NSButton()
-    private let hint = NSTextField(wrappingLabelWithString: "")
     /// nil = adding a new country, otherwise the row index being changed.
     private var pickerTarget: Int?
 
     private let grid = DaysGridView()
     private let weekdayLabel = NSTextField(labelWithString: "")
     private let todayLabel = NSTextField(labelWithString: "")
+    private let clock = NeonClockView()
+    private var clockTimer: Timer?
     private lazy var monthButton = MenuTitleButton(accessibilityName: "Month", target: self, action: #selector(showMonthMenu(_:)))
     private lazy var yearButton = MenuTitleButton(accessibilityName: "Year", target: self, action: #selector(showYearMenu(_:)))
     private let statusLabel = NSTextField(labelWithString: "")
     private let resetButton = NSButton(title: "Reset to now", target: nil, action: nil)
     private let loginCheckbox = NSButton(checkboxWithTitle: "Open at login", target: nil, action: nil)
+    /// "Live" green: deeper in light mode, where the system green is too pale for small text.
+    private static let liveColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .systemGreen : NSColor(srgbRed: 0.05, green: 0.48, blue: 0.20, alpha: 1)
+    }
     private let contentWidth: CGFloat = 312
     private let inset: CGFloat = 14
+    private let beak = NSVisualEffectView()
+    private let beakH: CGFloat = 8
+    private let beakW: CGFloat = 20
+    private var anchorMidX: CGFloat = 0
 
     override init() {
         panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 560),
@@ -50,6 +60,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - Layout
 
     private func buildUI() {
+        let container = NSView()
+        container.wantsLayer = true
+        panel.contentView = container
+
         let effect = NSVisualEffectView()
         effect.material = .popover
         effect.blendingMode = .behindWindow
@@ -57,7 +71,25 @@ final class PanelController: NSObject, NSWindowDelegate {
         effect.wantsLayer = true
         effect.layer?.cornerRadius = 14
         effect.layer?.masksToBounds = true
-        panel.contentView = effect
+        effect.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(BackdropView(frame: effect.bounds, isBeak: false))
+        container.addSubview(effect)
+
+        // Upward beak so the popup reads as coming from the menu-bar icon.
+        beak.material = .popover
+        beak.blendingMode = .behindWindow
+        beak.state = .active
+        beak.maskImage = Self.beakMask(width: beakW, height: beakH)
+        beak.frame = NSRect(x: 0, y: 0, width: beakW, height: beakH)
+        beak.addSubview(BackdropView(frame: beak.bounds, isBeak: true))
+        container.addSubview(beak)   // on top of effect, so its blur isn't clipped
+
+        NSLayoutConstraint.activate([
+            effect.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            effect.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            effect.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            effect.topAnchor.constraint(equalTo: container.topAnchor, constant: beakH),
+        ])
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -83,6 +115,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         header.alignment = .leading
         header.spacing = 0
         stack.addArrangedSubview(header)
+
+        // The real current time with seconds, on the date's line (the scroll hint uses the line above).
+        clock.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(clock)
+        NSLayoutConstraint.activate([
+            clock.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+            clock.firstBaselineAnchor.constraint(equalTo: todayLabel.firstBaselineAnchor),
+        ])
 
         // Month navigation
         let navSpacer = NSView()
@@ -127,8 +167,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         // Time zones
         let tzTitle = NSTextField(labelWithString: "TIME ZONES")
-        tzTitle.font = .systemFont(ofSize: 11, weight: .semibold)
-        tzTitle.textColor = .secondaryLabelColor
+        tzTitle.font = .systemFont(ofSize: 12, weight: .heavy)
+        tzTitle.textColor = .labelColor
         tzTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
         resetButton.target = self
@@ -156,11 +196,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         picker.onCancel = { [weak self] in self?.closePicker() }
         picker.isHidden = true
         addFullWidth(picker, to: stack)
-
-        hint.stringValue = "Click a time and type e.g. 3:30 pm · 15:30 · 9a, then Return. Click a country to change it, + to add one, drag ≡ to reorder, right-click a row for more."
-        hint.font = .systemFont(ofSize: 10.5)
-        hint.textColor = .tertiaryLabelColor
-        addFullWidth(hint, to: stack)
 
         rebuildRows()
 
@@ -494,7 +529,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         let title = index.map { "Replace \(World.byCode[places[$0].country]?.name ?? places[$0].country) with…" } ?? "Add a country"
         picker.reset(title: title)
         rowsStack.isHidden = true
-        hint.isHidden = true
         picker.isHidden = false
         resizeKeepingTop()
         panel.makeFirstResponder(picker.searchField)
@@ -518,7 +552,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         if let m = pickerClickMonitor { NSEvent.removeMonitor(m); pickerClickMonitor = nil }
         picker.isHidden = true
         rowsStack.isHidden = false
-        hint.isHidden = false
         panel.makeFirstResponder(nil)
         resizeKeepingTop()
     }
@@ -541,6 +574,30 @@ final class PanelController: NSObject, NSWindowDelegate {
         let top = panel.frame.maxY
         panel.setFrame(NSRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height),
                        display: true)
+        layoutBeak()
+    }
+
+    /// Alpha mask for the beak: a triangle with its apex at the top.
+    private static func beakMask(width: CGFloat, height: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+            let p = NSBezierPath()
+            p.move(to: NSPoint(x: 0, y: 0))
+            p.line(to: NSPoint(x: width, y: 0))
+            p.line(to: NSPoint(x: width / 2, y: height))
+            p.close()
+            NSColor.black.setFill()
+            p.fill()
+            return true
+        }
+    }
+
+    /// Centre the beak under the menu-bar icon, clamped inside the rounded corners.
+    private func layoutBeak() {
+        guard let container = panel.contentView else { return }
+        let corner: CGFloat = 16
+        var cx = anchorMidX - panel.frame.minX
+        cx = min(max(cx, corner + beakW / 2), container.bounds.width - corner - beakW / 2)
+        beak.frame = NSRect(x: cx - beakW / 2, y: container.bounds.height - beakH, width: beakW, height: beakH)
     }
 
     private func addFullWidth(_ v: NSView, to stack: NSStackView) {
@@ -576,13 +633,25 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         if isLive {
             statusLabel.stringValue = "● Live"
-            statusLabel.textColor = .systemGreen
+            statusLabel.textColor = Self.liveColor
         } else {
             statusLabel.stringValue = "Custom"
             statusLabel.textColor = .systemOrange
         }
         resetButton.isHidden = isLive
         loginCheckbox.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    /// Ticks the header clock on each whole second, only while the popup is open.
+    private func startClock() {
+        clockTimer?.invalidate()
+        clock.show(Date(), animated: false)
+        let nextSecond = Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down) + 1)
+        let timer = Timer(fire: nextSecond, interval: 1, repeats: true) { [weak self] _ in
+            self?.clock.show(Date(), animated: true)
+        }
+        RunLoop.main.add(timer, forMode: .common)      // keeps ticking while a menu is open
+        clockTimer = timer
     }
 
     /// Called periodically: keeps live clocks ticking.
@@ -601,11 +670,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func selectDay(_ day: Date) {
         panel.makeFirstResponder(nil)
+        if !Calendar.current.isDate(day, equalTo: grid.month, toGranularity: .month) { grid.setMonth(day, animated: true) }
         let moved = TimeMath.instant(instant, movedToDayOf: day, in: .current)
         if Calendar.current.isDateInToday(day) && isLive { refresh(); return }
         instant = moved
         isLive = false
-        if !Calendar.current.isDate(day, equalTo: grid.month, toGranularity: .month) { grid.setMonth(day, animated: true) }
         refresh()
     }
 
@@ -687,6 +756,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         refresh()
         panel.contentView?.layoutSubtreeIfNeeded()
         if let size = panel.contentView?.fittingSize { panel.setContentSize(size) }
+        startClock()
         positionUnderMenuBar()
         anchor?.highlight(true)
         panel.makeKeyAndOrderFront(nil)
@@ -704,6 +774,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     func hide() {
         guard isShown else { return }
         lastHidden = Date()
+        clockTimer?.invalidate(); clockTimer = nil
+        clock.stopAnimating()
         if let m = outsideClickMonitor { NSEvent.removeMonitor(m); outsideClickMonitor = nil }
         anchor?.highlight(false)
         panel.makeFirstResponder(nil)
@@ -720,8 +792,12 @@ final class PanelController: NSObject, NSWindowDelegate {
             var x = b.midX - size.width / 2
             x = min(max(x, v.minX + gap), v.maxX - size.width - gap)
             panel.setFrameTopLeftPoint(NSPoint(x: x, y: b.minY - gap))
+            anchorMidX = b.midX
+            layoutBeak()
         } else if let v = NSScreen.main?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: v.maxX - size.width - 8, y: v.maxY - gap))
+            anchorMidX = v.maxX - 22
+            layoutBeak()
         }
     }
 }

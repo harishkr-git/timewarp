@@ -3,7 +3,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: PanelController!
     private var timer: Timer?
-    private var shownDay = ""
+    private var shownHour = ""
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -72,11 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshIcon() {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        let today = f.string(from: Date())
-        guard today != shownDay else { return }
-        shownDay = today
+        f.dateFormat = "yyyy-MM-dd HH"          // the icon shows the day and lights up hour by hour
         let now = Date()
+        let hour = f.string(from: now)
+        guard hour != shownHour else { return }
+        shownHour = hour
         statusItem?.button?.image = DockIcon.menuBarImage(for: now)
         let tip = DateFormatter(); tip.dateStyle = .full
         statusItem?.button?.toolTip = tip.string(from: now)

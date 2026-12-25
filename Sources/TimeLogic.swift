@@ -1,6 +1,35 @@
 import Foundation
 
+/// Part of the day, for showing at a glance whether it's a reasonable time to contact someone.
+enum DayPhase: String {
+    case morning = "Early morning", day = "Daytime", evening = "Evening", night = "Night"
+
+    init(hour: Int) {
+        switch hour {
+        case 6..<9: self = .morning
+        case 9..<18: self = .day
+        case 18..<22: self = .evening
+        default: self = .night
+        }
+    }
+}
+
 enum TimeMath {
+    static func dayPhase(_ date: Date, in tz: TimeZone) -> DayPhase {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        return DayPhase(hour: cal.component(.hour, from: date))
+    }
+
+    /// ISO 8601 week number for a 7-day calendar row starting at `rowStart`. ISO weeks belong to the year of their
+    /// Thursday, so using the row's Thursday also gives the right week for rows that start on Sunday or Saturday.
+    static func isoWeek(ofRowStarting rowStart: Date, in tz: TimeZone = .current) -> Int {
+        var iso = Calendar(identifier: .iso8601)
+        iso.timeZone = tz
+        let toThursday = (5 - iso.component(.weekday, from: rowStart) + 7) % 7
+        return iso.component(.weekOfYear, from: iso.date(byAdding: .day, value: toThursday, to: rowStart)!)
+    }
+
     /// Parses user-typed times: "15:30", "3:30 pm", "3pm", "9a", "1530", "930", "12.45", "noon", "midnight".
     static func parse(_ raw: String) -> (hour: Int, minute: Int)? {
         var s = raw.lowercased().filter { !$0.isWhitespace }

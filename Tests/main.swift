@@ -26,6 +26,20 @@ for (input, want) in cases {
     check(got?.hour == want?.0 && got?.minute == want?.1, "parse(\"\(input)\") = \(String(describing: got)), want \(String(describing: want))")
 }
 
+// ISO weeks: 2026 has 53 of them, whichever day the calendar row starts on
+for (day, want) in [("2026-12-20", 52), ("2026-12-27", 53), ("2026-12-28", 53), ("2026-12-26", 53),
+                    ("2027-01-03", 1), ("2027-01-04", 1), ("2025-12-28", 1), ("2025-12-29", 1), ("2026-06-14", 25)] {
+    let got = TimeMath.isoWeek(ofRowStarting: at("\(day) 00:00", ist), in: ist)
+    check(got == want, "ISO week of row starting \(day) = \(got), want \(want)")
+}
+
+// Day phases, including the boundaries
+for (hour, want) in [(0, DayPhase.night), (5, .night), (6, .morning), (8, .morning), (9, .day), (17, .day),
+                     (18, .evening), (21, .evening), (22, .night), (23, .night)] {
+    check(DayPhase(hour: hour) == want, "phase at \(hour):00")
+}
+check(TimeMath.dayPhase(at("2026-12-25 14:18", ist), in: ny) == .night, "14:18 IST is night in New York")
+
 // Winter conversion: 10:00 IST on 20 Dec 2026 → 04:30 GMT, 23:30 EST previous day
 let w = TimeMath.instant(hour: 10, minute: 0, in: ist, sameDayAs: at("2026-12-20 18:00", ist))
 check(hm(w, ist) == "2026-12-20 10:00", "IST \(hm(w, ist))")
