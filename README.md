@@ -14,6 +14,15 @@ Dock and lives next to the clock in the status bar.
 - Flexible time parsing — `15:30`, `3:30 pm`, `3pm`, `1530`, `noon`, `midnight`, and more.
 - Automatically tracks day changes, system time-zone changes, and wake-from-sleep.
 
+## Download
+
+Grab the latest `TimeWarp.dmg` from the
+[Releases](https://github.com/harishkr-git/timewarp/releases) page, open it, and
+drag **TimeWarp** into Applications.
+
+> The app is ad-hoc signed (not notarized), so on first launch Gatekeeper will
+> warn you. Right-click the app → **Open**, then confirm.
+
 ## Requirements
 
 - macOS 13.0 or later (Apple Silicon — built for `arm64`).
