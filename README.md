@@ -1,4 +1,8 @@
-# TimeWarp
+<p align="center"><img src="docs/icon.png" width="128" alt="TimeWarp app icon"></p>
+
+<h1 align="center">TimeWarp</h1>
+
+<p align="center"><b>A menu-bar calendar and world clock for macOS, with a neon streak.</b></p>
 
 > ### 🚫 No ads. No bloatware. Just your time.
 >
@@ -6,23 +10,52 @@
 > - **No bloatware:** about 1.4 MB, built only on Apple's own frameworks, with nothing extra bundled.
 > - **No tracking and no account:** the app contains no networking code, so your data stays on your Mac.
 
-A lightweight macOS menu-bar calendar and world clock. Browse the month, add the
-countries you care about, and type a time in any of them to see what it is
-everywhere else — handy for scheduling across regions.
+<p align="center"><img src="docs/screenshot.png" width="760" alt="The TimeWarp popup in dark and light mode, showing the calendar with week numbers, the live clock and three time zones"></p>
 
-TimeWarp runs as a menu-bar accessory (`LSUIElement`), so it stays out of the
-Dock and lives next to the clock in the status bar.
+Browse the month, add the countries you care about, and type a time in any of
+them to see what it is everywhere else. TimeWarp lives in your menu bar and stays
+out of the Dock.
 
-## Features
+## ✨ Highlights
 
-- Month calendar with ISO 8601 week numbers.
-- Day, evening and night cues for each time zone.
-- Live clock with rolling, colour-shifting seconds.
-- Menu-bar icon showing the date inside a 24-hour ring that lights up as the day passes.
-- Menu-bar panel listing your chosen places with live local times.
-- Country/city search backed by the IANA time-zone database.
-- Flexible time parsing — `15:30`, `3:30 pm`, `3pm`, `1530`, `noon`, `midnight`, and more.
-- Automatically tracks day changes, system time-zone changes, and wake-from-sleep.
+### 🌈 A menu-bar icon that tells the time
+
+Today's date sits inside a ring of 24 ticks, one for each hour. The ring lights up
+as the day passes, and the white tick marks the current hour.
+
+<p align="center"><img src="docs/living-ring.png" width="600" alt="The menu-bar icon at midnight, 8 AM, 3 PM and 11 PM, with more of the ring lit each time"></p>
+
+### 🎨 Seconds in full colour
+
+The clock's seconds roll like an odometer and shift from cyan to pink over each
+minute, while a neon line fills up underneath.
+
+### 🌗 Day or night at a glance
+
+A sun, sunrise, sunset or moon marks every time zone, with a warm tint by day and
+indigo at night, so you know when it's a bad moment to call.
+
+### ⌨️ Type a time, see it everywhere
+
+Click a time and type `3:30 pm`, `15:30`, `9a` or `noon`. Every other time zone
+updates to match.
+
+### 📅 A calendar with week numbers
+
+ISO 8601 week numbers, a soft highlight on the current week, and scrolling to move
+between months.
+
+### 🌓 Made for dark and light mode
+
+Colours are tuned separately for each, so everything stays easy to read.
+
+**Also included**
+
+- Search by country or city, with up to 10 time zones.
+- Drag to reorder your time zones.
+- Choose the first day of the week.
+- Export and import your settings.
+- Optionally open at login.
 
 ## Download
 
