@@ -1,5 +1,11 @@
 # TimeWarp
 
+> ### 🚫 No ads. No bloatware. Just your time.
+>
+> - **No ads**, pop-ups or upsells.
+> - **No bloatware:** about 1.4 MB, built only on Apple's own frameworks, with nothing extra bundled.
+> - **No tracking and no account:** the app contains no networking code, so your data stays on your Mac.
+
 A lightweight macOS menu-bar calendar and world clock. Browse the month, add the
 countries you care about, and type a time in any of them to see what it is
 everywhere else — handy for scheduling across regions.
