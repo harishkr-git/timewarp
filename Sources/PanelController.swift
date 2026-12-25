@@ -17,6 +17,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let weekdayLabel = NSTextField(labelWithString: "")
     private let todayLabel = NSTextField(labelWithString: "")
     private let clock = NeonClockView()
+    private let scrollHint = HintPill(text: "Scroll to change months", symbol: "arrow.up.arrow.down")
+    private let zoneLabel = NSTextField(labelWithString: "")      // the clock's own time zone, just above it
     private var clockTimer: Timer?
     private lazy var monthButton = MenuTitleButton(accessibilityName: "Month", target: self, action: #selector(showMonthMenu(_:)))
     private lazy var yearButton = MenuTitleButton(accessibilityName: "Year", target: self, action: #selector(showYearMenu(_:)))
@@ -116,12 +118,21 @@ final class PanelController: NSObject, NSWindowDelegate {
         header.spacing = 0
         stack.addArrangedSubview(header)
 
-        // The real current time with seconds, on the date's line (the scroll hint uses the line above).
+        // The real current time with seconds, on the date's line with its time zone on the line above.
         clock.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(clock)
         NSLayoutConstraint.activate([
             clock.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
             clock.firstBaselineAnchor.constraint(equalTo: todayLabel.firstBaselineAnchor),
+        ])
+        zoneLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+        zoneLabel.textColor = .secondaryLabelColor
+        zoneLabel.alignment = .right
+        zoneLabel.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(zoneLabel)
+        NSLayoutConstraint.activate([
+            zoneLabel.trailingAnchor.constraint(equalTo: clock.trailingAnchor),
+            zoneLabel.firstBaselineAnchor.constraint(equalTo: weekdayLabel.firstBaselineAnchor),
         ])
 
         // Month navigation
@@ -137,22 +148,16 @@ final class PanelController: NSObject, NSWindowDelegate {
         nav.spacing = 4
         addFullWidth(nav, to: stack)
 
-        // Hover hint: scrolling also changes month. Floats above the buttons, over the empty header space.
-        let scrollHint = HintPill(text: "Scroll to change months", symbol: "arrow.up.arrow.down")
+        // Hover hint beside the pointer: scrolling also changes month. It replaces the arrows' own tooltips.
         effect.addSubview(scrollHint)
-        NSLayoutConstraint.activate([
-            scrollHint.trailingAnchor.constraint(equalTo: nav.trailingAnchor),
-            scrollHint.centerYAnchor.constraint(equalTo: weekdayLabel.centerYAnchor),
-        ])
         for b in [prev, todayBtn, next] {
-            b.onHover = { visible in scrollHint.setVisible(visible) }
+            b.hint = scrollHint
+            b.toolTip = nil
             b.onScroll = { [weak self] e in self?.grid.scrollWheel(with: e) }
         }
         for b in [monthButton, yearButton] {
             b.onScroll = { [weak self] e in self?.grid.scrollWheel(with: e) }
         }
-        prev.toolTip = "Previous month (or scroll up)"
-        next.toolTip = "Next month (or scroll down)"
 
         // Calendar grid
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -622,6 +627,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         let full = DateFormatter(); full.setLocalizedDateFormatFromTemplate("dMMMMyyyy")
         weekdayLabel.stringValue = wd.string(from: now).uppercased()
         todayLabel.stringValue = full.string(from: now)
+        let local = TimeZone(identifier: World.canonical(TimeZone.current.identifier)) ?? .current
+        zoneLabel.stringValue = TimeMath.zoneSummary(local, at: now)
+        zoneLabel.toolTip = "Your Mac's time zone"
 
         let cal = Calendar.current
         monthButton.setText(cal.standaloneMonthSymbols[cal.component(.month, from: grid.month) - 1])
@@ -776,6 +784,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         lastHidden = Date()
         clockTimer?.invalidate(); clockTimer = nil
         clock.stopAnimating()
+        scrollHint.dismiss()
         if let m = outsideClickMonitor { NSEvent.removeMonitor(m); outsideClickMonitor = nil }
         anchor?.highlight(false)
         panel.makeFirstResponder(nil)

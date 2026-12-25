@@ -28,7 +28,7 @@ as the day passes, and the white tick marks the current hour.
 ### 🎨 Seconds in full colour
 
 The clock's seconds roll like an odometer and shift from cyan to pink over each
-minute, while a neon line fills up underneath.
+minute, while a neon line fills up underneath. Your time zone sits just above it.
 
 ### 🌗 Day or night at a glance
 

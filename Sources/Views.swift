@@ -406,7 +406,8 @@ final class DaysGridView: NSView {
 /// Small borderless button with a soft rounded background that brightens on hover and press.
 final class HoverButton: NSButton {
     private var hovering = false { didSet { updateTint(); needsDisplay = true } }
-    var onHover: ((Bool) -> Void)?
+    /// The shared hint to show beside the pointer while it's over this button.
+    weak var hint: HintPill?
     var onScroll: ((NSEvent) -> Void)?
 
     convenience init(symbol: String, label: String, target: AnyObject?, action: Selector) {
@@ -416,6 +417,7 @@ final class HoverButton: NSButton {
             .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         imagePosition = .imageOnly
         toolTip = label
+        setAccessibilityLabel(label)
         self.target = target
         self.action = action
         setup(width: 28)
@@ -453,12 +455,15 @@ final class HoverButton: NSButton {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true; onHover?(true) }
-    override func mouseExited(with event: NSEvent) { hovering = false; onHover?(false) }
+    override func mouseEntered(with event: NSEvent) { hovering = true; hint?.show(at: event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { hint?.move(to: event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { hovering = false; hint?.hide() }
+    override func mouseDown(with event: NSEvent) { hint?.dismiss(); super.mouseDown(with: event) }
     override func scrollWheel(with event: NSEvent) {
+        hint?.dismiss()
         if let onScroll { onScroll(event) } else { super.scrollWheel(with: event) }
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -530,13 +535,13 @@ final class MenuTitleButton: NSButton {
     }
 }
 
-/// Small rounded hint label that fades in and out.
+/// Small rounded hint that appears just below the pointer and follows it, staying inside its superview.
 final class HintPill: NSView {
     private let label = NSTextField(labelWithString: "")
+    private let margin: CGFloat = 8
 
     init(text: String, symbol: String) {
         super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
         let s = NSMutableAttributedString()
         if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold)) {
@@ -547,7 +552,7 @@ final class HintPill: NSView {
         }
         s.append(NSAttributedString(string: text))
         s.addAttributes([.font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                         .foregroundColor: NSColor.secondaryLabelColor], range: NSRange(location: 0, length: s.length))
+                         .foregroundColor: NSColor.labelColor], range: NSRange(location: 0, length: s.length))
         label.attributedStringValue = s
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
@@ -557,6 +562,7 @@ final class HintPill: NSView {
             label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
         ])
+        setFrameSize(fittingSize)
         alphaValue = 0
         setAccessibilityElement(false)
     }
@@ -564,28 +570,55 @@ final class HintPill: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        NSColor.labelColor.withAlphaComponent(0.09).setFill()
+        // Solid, because it floats over the calendar.
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let box = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: box, xRadius: box.height / 2, yRadius: box.height / 2)
+        NSColor(white: dark ? 0.27 : 1, alpha: 1).setFill()
         path.fill()
+        NSColor.labelColor.withAlphaComponent(0.18).setStroke()
+        path.stroke()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }   // never blocks clicks
 
-    private var hideWork: DispatchWorkItem?
+    private var pending: DispatchWorkItem?
+    private(set) var isShown = false
 
-    func setVisible(_ visible: Bool) {
-        hideWork?.cancel()
-        let apply = { [weak self] in
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = visible ? 0.15 : 0.2
-                self?.animator().alphaValue = visible ? 1 : 0
-            }
-        }
-        if visible { apply() } else {
-            // Short grace period so moving between the buttons doesn't flicker.
-            let w = DispatchWorkItem(block: apply)
-            hideWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+    /// Shows the hint at once.
+    func show(at windowPoint: NSPoint) {
+        pending?.cancel()
+        move(to: windowPoint)
+        set(visible: true, duration: 0)
+    }
+
+    /// Fades out after a short grace period, so crossing the gap between two buttons doesn't flicker.
+    func hide() {
+        pending?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.set(visible: false, duration: 0.2) }
+        pending = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+    }
+
+    /// Gone at once: the user clicked, scrolled or closed the popup.
+    func dismiss() {
+        pending?.cancel()
+        set(visible: false, duration: 0)
+    }
+
+    func move(to windowPoint: NSPoint) {
+        guard let host = superview else { return }
+        let p = host.convert(windowPoint, from: nil)
+        let gap: CGFloat = 20                                   // clears the arrow pointer
+        let x = min(max(p.x - frame.width / 2, margin), host.bounds.width - frame.width - margin)
+        setFrameOrigin(NSPoint(x: round(x), y: round(host.isFlipped ? p.y + gap : p.y - gap - frame.height)))
+    }
+
+    private func set(visible: Bool, duration: TimeInterval) {
+        isShown = visible
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            animator().alphaValue = visible ? 1 : 0
         }
     }
 }
